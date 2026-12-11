@@ -103,6 +103,42 @@ final class ScrollLock: ObservableObject {
     @Published var locked = false
 }
 
+/* WKWebView con "pan guard": un recognizer propio que empieza al instante
+   sobre el 3D y obliga a fallar al pan del ScrollView padre. Antes el bloqueo
+   llegaba por fetch JS->Swift (lockScroll) decenas de ms tarde: al arrastrar
+   la dentadura la pantalla scrolleaba a la vez (detalle de un cepillado, donde
+   además no había lock) y en Tendencias, con contenido largo, el forcejeo se
+   notaba como tirones (caso de Adrián, 11-dic-2026). */
+final class GuardedDentureWebView: WKWebView {
+    private let panGuard = UIPanGestureRecognizer()
+
+    override init(frame: CGRect, configuration: WKWebViewConfiguration) {
+        super.init(frame: frame, configuration: configuration)
+        panGuard.cancelsTouchesInView = false // los toques siguen llegando al JS (pointer events)
+        addGestureRecognizer(panGuard)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func didMoveToSuperview() { linkParentScroll() }
+    override func didMoveToWindow() { linkParentScroll() }
+
+    /* El ScrollView más cercano es el que pelea con el arrastre: su pan solo
+       puede empezar si el del 3D falla (fuera de la dentadura el 3D no
+       recogniza nada y el scroll funciona igual que siempre). */
+    private func linkParentScroll() {
+        var v = superview
+        while let cur = v {
+            if let sv = cur as? UIScrollView {
+                sv.panGestureRecognizer.require(toFail: panGuard)
+                break
+            }
+            v = cur.superview
+        }
+    }
+}
+
 struct DentureView: View {
     var classes: [ZoneClass]?
     var scrollLock: ScrollLock? = nil
@@ -146,7 +182,7 @@ private struct DentureWebView: UIViewRepresentable {
         config.setURLSchemeHandler(handler, forURLScheme: "app")
         config.userContentController.add(context.coordinator, name: "zones")
         context.coordinator.controller = controller
-        let wv = WKWebView(frame: .zero, configuration: config)
+        let wv = GuardedDentureWebView(frame: .zero, configuration: config)
         wv.isOpaque = false
         wv.backgroundColor = .clear
         wv.scrollView.isScrollEnabled = false
