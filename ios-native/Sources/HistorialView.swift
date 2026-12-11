@@ -116,7 +116,7 @@ struct SessionDetailSheet: View {
                         .foregroundColor(.secondary)
                     if let zc = zoneClasses(session) {
                         GlassCard {
-                            DentureView(classes: zc).frame(height: 340)
+                            DentureView(classes: zc, isolatesScroll: true).frame(height: 340)
                         }
                     } else {
                         Text("Sin datos de zonas").foregroundColor(.secondary).padding(.vertical, 40)

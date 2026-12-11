@@ -4,7 +4,6 @@ import SwiftUI
    últimos 14 días. iOS 15 no tiene Swift Charts: barras hechas a mano. */
 struct TendenciasView: View {
     @EnvironmentObject var store: BrushStore
-    @StateObject private var scrollLock = ScrollLock()
 
     private struct DayStats {
         let initial: String   // inicial del día de la semana ("L", "M", ...)
@@ -132,7 +131,7 @@ struct TendenciasView: View {
                                 Text("Qué zonas cepillas mejor").font(.headline)
                                 Text("Media de todos tus cepillados (\(agg.count))")
                                     .font(.caption).foregroundColor(.secondary)
-                                DentureView(classes: agg.stats.map(\.cls), scrollLock: scrollLock)
+                                DentureView(classes: agg.stats.map(\.cls), isolatesScroll: true)
                                     .frame(height: 280)
                                 let maxV = max(1, agg.stats.map(\.avg).max() ?? 1)
                                 VStack(spacing: 8) {
@@ -175,7 +174,6 @@ struct TendenciasView: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 30)
             }
-            .scrollDisablediOS15(scrollLock.locked)
             .onAppear {
                 // Solo capturas del simulador: bajar hasta la tarjeta de zonas.
                 if ProcessInfo.processInfo.arguments.contains("-tendenciasZones") {

@@ -11,6 +11,7 @@ final class LocalSchemeHandler: NSObject, WKURLSchemeHandler {
     // siempre llega aqui.
     var onZones: ((String) -> Void)?
     var onRot: ((String) -> Void)?   // "rotY/rotX/zoom" mientras se gira
+    var onReady: (() -> Void)?
     var onLock: ((String) -> Void)?  // "1"/"0": bloquear el scroll durante el arrastre
     init(root: URL) { self.root = root }
 
@@ -26,6 +27,14 @@ final class LocalSchemeHandler: NSObject, WKURLSchemeHandler {
             DispatchQueue.main.async { cb?(cls) }
             let resp = URLResponse(url: url, mimeType: "text/plain", expectedContentLength: 0, textEncodingName: nil)
             task.didReceive(resp)
+            task.didReceive(Data())
+            task.didFinish()
+            return
+        }
+        if path == "__ready" {
+            let cb = onReady
+            DispatchQueue.main.async { cb?() }
+            task.didReceive(URLResponse(url: url, mimeType: "text/plain", expectedContentLength: 0, textEncodingName: nil))
             task.didReceive(Data())
             task.didFinish()
             return
@@ -82,6 +91,7 @@ final class LocalSchemeHandler: NSObject, WKURLSchemeHandler {
 final class DentureController: ObservableObject {
     weak var webView: WKWebView?
     @Published private(set) var a11y = "rotY 0.00 rotX 0.00 zoom 1.00"
+    @Published var ready = false
     @Published var zonesState = "?" // clases con las que el JS montó el render por última vez
 
     func resetA11y() {
@@ -103,36 +113,41 @@ final class ScrollLock: ObservableObject {
     @Published var locked = false
 }
 
-/* WKWebView con "pan guard": un recognizer propio que empieza al instante
-   sobre el 3D y obliga a fallar al pan del ScrollView padre. Antes el bloqueo
-   llegaba por fetch JS->Swift (lockScroll) decenas de ms tarde: al arrastrar
-   la dentadura la pantalla scrolleaba a la vez (detalle de un cepillado, donde
-   además no había lock) y en Tendencias, con contenido largo, el forcejeo se
-   notaba como tirones (caso de Adrián, 11-dic-2026). */
-final class GuardedDentureWebView: WKWebView {
-    private let panGuard = UIPanGestureRecognizer()
+/* El pan del scroll padre espera a este reconocedor sobre el lienzo. El
+   reconocedor solo arbitra el scroll: no debe ganar contra WebKit ni cancelar
+   sus toques (giro, pellizco y doble toque siguen dentro del lienzo). */
+private final class DenturePanGuard: UIPanGestureRecognizer {
+    override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
+}
+
+private final class GuardedDentureWebView: WKWebView {
+    private let panGuard = DenturePanGuard(target: nil, action: nil)
+    private weak var linkedScroll: UIScrollView?
 
     override init(frame: CGRect, configuration: WKWebViewConfiguration) {
         super.init(frame: frame, configuration: configuration)
-        panGuard.cancelsTouchesInView = false // los toques siguen llegando al JS (pointer events)
+        panGuard.cancelsTouchesInView = false
+        panGuard.delaysTouchesBegan = false
+        panGuard.delaysTouchesEnded = false
         addGestureRecognizer(panGuard)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    override func didMoveToSuperview() { linkParentScroll() }
-    override func didMoveToWindow() { linkParentScroll() }
+    override func didMoveToSuperview() { super.didMoveToSuperview(); linkParentScroll() }
+    override func didMoveToWindow() { super.didMoveToWindow(); linkParentScroll() }
 
-    /* El ScrollView más cercano es el que pelea con el arrastre: su pan solo
-       puede empezar si el del 3D falla (fuera de la dentadura el 3D no
-       recogniza nada y el scroll funciona igual que siempre). */
     private func linkParentScroll() {
         var v = superview
         while let cur = v {
-            if let sv = cur as? UIScrollView {
-                sv.panGestureRecognizer.require(toFail: panGuard)
-                break
+            if let sv = cur as? UIScrollView, sv.isScrollEnabled {
+                if linkedScroll !== sv {
+                    sv.panGestureRecognizer.require(toFail: panGuard)
+                    linkedScroll = sv
+                }
+                return
             }
             v = cur.superview
         }
@@ -142,14 +157,15 @@ final class GuardedDentureWebView: WKWebView {
 struct DentureView: View {
     var classes: [ZoneClass]?
     var scrollLock: ScrollLock? = nil
+    var isolatesScroll = false
     // @StateObject para que el controller sobreviva a las recomputaciones de la vista
     @StateObject private var controller = DentureController()
 
     var body: some View {
         ZStack {
-            DentureWebView(classes: classes, controller: controller, scrollLock: scrollLock)
+            DentureWebView(classes: classes, controller: controller, scrollLock: scrollLock, isolatesScroll: isolatesScroll)
             // Estado del gesto visible solo para las pruebas de UI (1px, transparente)
-            Text(controller.a11y + " z=" + controller.zonesState)
+            Text(controller.a11y + " z=" + controller.zonesState + (controller.ready ? " ready" : ""))
                 .font(.system(size: 1))
                 .foregroundColor(.clear)
                 .allowsHitTesting(false)
@@ -163,6 +179,7 @@ private struct DentureWebView: UIViewRepresentable {
     var classes: [ZoneClass]?
     let controller: DentureController
     var scrollLock: ScrollLock? = nil
+    var isolatesScroll = false
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -173,6 +190,7 @@ private struct DentureWebView: UIViewRepresentable {
         handler.onZones = { [weak controller] s in
             controller?.zonesState = s
         }
+        handler.onReady = { [weak controller] in controller?.ready = true }
         handler.onRot = { [weak controller] s in
             controller?.reportRot(s)
         }
@@ -182,7 +200,9 @@ private struct DentureWebView: UIViewRepresentable {
         config.setURLSchemeHandler(handler, forURLScheme: "app")
         config.userContentController.add(context.coordinator, name: "zones")
         context.coordinator.controller = controller
-        let wv = GuardedDentureWebView(frame: .zero, configuration: config)
+        let wv: WKWebView = isolatesScroll
+            ? GuardedDentureWebView(frame: .zero, configuration: config)
+            : WKWebView(frame: .zero, configuration: config)
         wv.isOpaque = false
         wv.backgroundColor = .clear
         wv.scrollView.isScrollEnabled = false
@@ -193,9 +213,9 @@ private struct DentureWebView: UIViewRepresentable {
         // montó, para verificarlo en las capturas. En el iPhone de Adrián no
         // aparece nada.
         #if targetEnvironment(simulator)
-        wv.load(URLRequest(url: URL(string: "app://local/denture.html?diag=1")!))
+        wv.load(URLRequest(url: URL(string: "app://local/denture.html?diag=1&lock=\(scrollLock == nil ? 0 : 1)")!))
         #else
-        wv.load(URLRequest(url: URL(string: "app://local/denture.html")!))
+        wv.load(URLRequest(url: URL(string: "app://local/denture.html?lock=\(scrollLock == nil ? 0 : 1)")!))
         #endif
         context.coordinator.webView = wv
         controller.webView = wv

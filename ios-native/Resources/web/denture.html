@@ -18,7 +18,8 @@ window.setZones = function(c){ window.__zq.push(c); };
 import * as D from './assets/denture.js';
 const cv = document.getElementById('c');
 const diag = document.getElementById('diag');
-const DIAG = new URLSearchParams(location.search).has('diag');
+const params = new URLSearchParams(location.search);
+const DIAG = params.has('diag');
 let mounted = false, api = null, busy = false;
 /* Los gestos los procesa el propio JS (pointer events), como en la web:
    conducirlos desde SwiftUI por evaluateJavaScript iba a golpes en el iPhone.
@@ -26,10 +27,10 @@ let mounted = false, api = null, busy = false;
    y bloquea el scroll de la pantalla mientras dura un arrastre. */
 function wireApi(a){
   if (!a) return;
-  if (a.setRotReporter) a.setRotReporter(function(y, x, z){
+  if (DIAG && a.setRotReporter) a.setRotReporter(function(y, x, z){
     try { fetch('./__rot/' + y.toFixed(2) + '/' + x.toFixed(2) + '/' + z.toFixed(2)).catch(function(){}); } catch(e) {}
   });
-  if (a.setScrollLocker) a.setScrollLocker(function(on){
+  if (params.get('lock') === '1' && a.setScrollLocker) a.setScrollLocker(function(on){
     try { fetch('./__lock/' + (on ? '1' : '0')).catch(function(){}); } catch(e) {}
   });
 }
@@ -53,6 +54,7 @@ setInterval(async function(){
       api = await D.mountLive(cv, cls);
       wireApi(api);
       mounted = true;
+      if (DIAG) fetch('./__ready').catch(function(){});
     }
     report(cls);
   } catch(e) { if (DIAG) { try { diag.textContent = 'err:' + (e && e.message || e); } catch(e2) {} } }

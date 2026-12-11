@@ -66,9 +66,9 @@ final class OcleanXUITests: XCTestCase {
         // Margen amplio: en el simulador el GLB tarda decenas de segundos en
         // montar por SwiftShader; el eco de clases reales llega tras ese montaje.
         let badExp = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label CONTAINS %@", "bad"),
+            predicate: NSPredicate(format: "label CONTAINS %@ AND label CONTAINS %@", "bad", " ready"),
             object: app.staticTexts["rot-state"].firstMatch)
-        XCTAssertEqual(XCTWaiter.wait(for: [badExp], timeout: 120), .completed,
+        XCTAssertEqual(XCTWaiter.wait(for: [badExp], timeout: 210), .completed,
                        "las clases reales no llegaron al render. rot-state: \(fresh())")
         let v0 = fresh()
         app.webViews.firstMatch.swipeRight()
@@ -77,12 +77,50 @@ final class OcleanXUITests: XCTestCase {
             object: app.staticTexts["rot-state"].firstMatch)
         XCTAssertEqual(XCTWaiter.wait(for: [rotExp], timeout: 8), .completed,
                        "el arrastre no cambió la rotación. rot-state: \(fresh())")
-        let v1 = fresh()
+        let v1 = fresh().components(separatedBy: " zoom ").last ?? ""
         app.webViews.firstMatch.pinch(withScale: 1.6, velocity: 1)
         let zoomExp = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "label != %@", v1),
+            predicate: NSPredicate(format: "NOT (label ENDSWITH %@)", " zoom " + v1),
             object: app.staticTexts["rot-state"].firstMatch)
         XCTAssertEqual(XCTWaiter.wait(for: [zoomExp], timeout: 8), .completed,
                        "el pellizco no cambió el zoom. rot-state: \(fresh())")
     }
+    func testDetalleGiraSinDesplazarLaHoja() throws {
+        let app = launch(["-seedDemo", "-openTab", "historial", "-openDetailBad"])
+        verifyIsolatedRotation(in: app)
+    }
+
+    func testTendenciasGiraSinDesplazarLaPantalla() throws {
+        let app = launch(["-seedDemo", "-openTab", "tendencias", "-tendenciasZones"])
+        verifyIsolatedRotation(in: app)
+    }
+
+    private func verifyIsolatedRotation(in app: XCUIApplication) {
+        let state = app.staticTexts["rot-state"].firstMatch
+        let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", " ready"), object: state)
+        guard XCTWaiter.wait(for: [ready], timeout: 210) == .completed else {
+            XCTFail("El modelo 3D no terminó de cargar"); return
+        }
+        let view = app.webViews.firstMatch
+        guard view.isHittable else { XCTFail("El lienzo no recibe toques"); return }
+        let b = view.frame
+        let old = app.staticTexts["rot-state"].firstMatch.label
+        let start = view.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.67))
+        let finish = view.coordinate(withNormalizedOffset: CGVector(dx: 0.60, dy: 0.34))
+        start.press(forDuration: 0.05, thenDragTo: finish)
+        let changed = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label != %@", old), object: state)
+        XCTAssertEqual(XCTWaiter.wait(for: [changed], timeout: 10), .completed, "El arrastre diagonal no giró el modelo")
+        XCTAssertEqual(app.webViews.firstMatch.frame.midY, b.midY, accuracy: 3, "La pantalla se desplazó al girar el modelo")
+
+        // Comienza por encima del lienzo: ese gesto sí debe desplazar la página.
+        let frame = app.frame
+        let top = max(frame.minY + 115, b.minY - 22)
+        guard top < b.minY else { XCTFail("No hay espacio visible fuera del lienzo"); return }
+        let origin = app.coordinate(withNormalizedOffset: .zero)
+        let outside = origin.withOffset(CGVector(dx: b.midX - frame.minX, dy: top - frame.minY))
+        let outsideEnd = outside.withOffset(CGVector(dx: 0, dy: -65))
+        outside.press(forDuration: 0.05, thenDragTo: outsideEnd)
+        XCTAssertGreaterThan(abs(app.webViews.firstMatch.frame.midY - b.midY), 5, "El scroll fuera del lienzo no se movió")
+    }
+
 }
