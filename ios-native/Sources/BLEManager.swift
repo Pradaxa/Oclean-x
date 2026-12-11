@@ -517,7 +517,7 @@ final class BLEManager: NSObject, ObservableObject {
                     var comps = DateComponents()
                     comps.year = y0; comps.month = Int(inline[1]); comps.day = Int(inline[2])
                     comps.hour = Int(inline[3]); comps.minute = Int(inline[4]); comps.second = Int(inline[5])
-                    if let date = Calendar.current.date(from: comps) {
+                    if let date = Calendar.current.date(from: comps), sessionDateIsPlausible(date.timeIntervalSince1970 * 1000) {
                         let sched0 = (Int(inline[7]) << 8) | Int(inline[8])
                         let valid0 = (Int(inline[9]) << 8) | Int(inline[10])
                         var dur0: Int? = nil
@@ -587,7 +587,7 @@ final class BLEManager: NSObject, ObservableObject {
                     var comps = DateComponents()
                     comps.year = y; comps.month = Int(pay[8]); comps.day = Int(pay[9])
                     comps.hour = Int(pay[10]); comps.minute = Int(pay[11]); comps.second = Int(pay[12])
-                    if let date = Calendar.current.date(from: comps) {
+                    if let date = Calendar.current.date(from: comps), sessionDateIsPlausible(date.timeIntervalSince1970 * 1000) {
                         let dur = pay[15] != 0xff ? Int(pay[15]) : nil
                         let s = BrushSession(ts: date.timeIntervalSince1970 * 1000, pnum: nil, dur: dur,
                                              durSched: nil, score: nil, zones: nil, coverage: nil, sample: nil)
@@ -620,6 +620,8 @@ final class BLEManager: NSObject, ObservableObject {
                 Task { @MainActor in _ = self.store?.mergeSession(rec) }
                 sessFetched += 1
                 signalSess()
+            } else {
+                dlog("sesion \(i): registro descartado (fecha futura/inválida): \(hex(raw))")
             }
         }
         Task { @MainActor in self.store?.sortSessions() }

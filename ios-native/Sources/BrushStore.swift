@@ -142,6 +142,17 @@ func zoneColor(_ c: ZoneClass) -> Color {
     }
 }
 
+/* Un cepillado no puede ser del futuro. El cepillo a veces entrega registros
+   basura (memoria de fábrica o volcado desalineado) cuyo byte de "año" vale
+   27, 28... -> fechas de 2027+ que, al ordenar de nuevo a viejo, se plantan
+   ENCIMA de Hoy en el Historial (caso de Adrián, 11-dic-2026: grupos "20 nov"
+   y "26 mar" con Programa 7/55, sin nota y duraciones absurdas). Margen de
+   +26 h por si la hora del cepillo va algo adelantada. */
+func sessionDateIsPlausible(_ ts: Double) -> Bool {
+    ts >= 1_577_836_800_000 && // 2020-01-01
+    ts <= Date().timeIntervalSince1970 * 1000 + 26 * 3_600_000
+}
+
 /* Registro de 42 bytes (port de parseSessionRecord) */
 func parseSessionRecord(_ r: [UInt8]) -> BrushSession? {
     if r.count < 42 { return nil }
@@ -152,6 +163,7 @@ func parseSessionRecord(_ r: [UInt8]) -> BrushSession? {
     comps.hour = Int(r[3]); comps.minute = Int(r[4]); comps.second = Int(r[5])
     guard let date = Calendar.current.date(from: comps) else { return nil }
     let ts = date.timeIntervalSince1970 * 1000
+    if !sessionDateIsPlausible(ts) { return nil }
     let sched = (Int(r[7]) << 8) | Int(r[8])
     let valid = (Int(r[9]) << 8) | Int(r[10])
     var dur: Int? = nil
@@ -249,6 +261,11 @@ final class BrushStore: ObservableObject {
            Purgamos los ya guardados una vez al cargar. */
         let before = sessions.count
         sessions.removeAll { ($0.dur ?? 10) < 10 }
+        /* Limpieza de registros fantasma con fecha futura (caso 11-dic-2026):
+           entraron antes de que parseSessionRecord los rechazara y hay que
+           quitarlos del historial ya guardado. */
+        sessions.removeAll { !sessionDateIsPlausible($0.ts) }
+        sortSessions()
         if sessions.count != before { save() }
         // Datos de demostración solo para capturas del simulador (-seedDemo); no se guardan.
         if ProcessInfo.processInfo.arguments.contains("-seedDemo") {
