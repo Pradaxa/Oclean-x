@@ -190,7 +190,9 @@ private struct DentureWebView: UIViewRepresentable {
         handler.onZones = { [weak controller] s in
             controller?.zonesState = s
         }
-        handler.onReady = { [weak controller] in controller?.ready = true }
+        handler.onReady = { [weak controller] in
+            controller?.ready = true
+        }
         handler.onRot = { [weak controller] s in
             controller?.reportRot(s)
         }

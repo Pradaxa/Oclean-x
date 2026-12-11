@@ -77,10 +77,10 @@ final class OcleanXUITests: XCTestCase {
             object: app.staticTexts["rot-state"].firstMatch)
         XCTAssertEqual(XCTWaiter.wait(for: [rotExp], timeout: 8), .completed,
                        "el arrastre no cambió la rotación. rot-state: \(fresh())")
-        let v1 = fresh().components(separatedBy: " zoom ").last ?? ""
+        let v1 = fresh().components(separatedBy: " zoom ").last?.components(separatedBy: " ").first ?? ""
         app.webViews.firstMatch.pinch(withScale: 1.6, velocity: 1)
         let zoomExp = XCTNSPredicateExpectation(
-            predicate: NSPredicate(format: "NOT (label ENDSWITH %@)", " zoom " + v1),
+            predicate: NSPredicate(format: "label CONTAINS %@ AND NOT (label CONTAINS %@)", " zoom ", " zoom " + v1 + " "),
             object: app.staticTexts["rot-state"].firstMatch)
         XCTAssertEqual(XCTWaiter.wait(for: [zoomExp], timeout: 8), .completed,
                        "el pellizco no cambió el zoom. rot-state: \(fresh())")
@@ -91,20 +91,34 @@ final class OcleanXUITests: XCTestCase {
     }
 
     func testTendenciasGiraSinDesplazarLaPantalla() throws {
-        let app = launch(["-seedDemo", "-openTab", "tendencias", "-tendenciasZones"])
-        verifyIsolatedRotation(in: app)
+        let app = launch(["-seedDemo", "-openTab", "tendencias"])
+        let view = app.webViews.firstMatch
+        let frame = app.frame
+        // Desplazamiento real: no depende de que el scroll programático de
+        // capturas haya terminado antes del primer snapshot de XCTest.
+        for _ in 0..<4 {
+            if view.exists, view.isHittable, view.frame.midY < frame.midY + 120 { break }
+            let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.69))
+            let to = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.35))
+            from.press(forDuration: 0.05, thenDragTo: to)
+        }
+        verifyIsolatedRotation(in: app, outsideDirection: 1)
     }
 
-    private func verifyIsolatedRotation(in app: XCUIApplication) {
-        let state = app.staticTexts["rot-state"].firstMatch
+    private func verifyIsolatedRotation(in app: XCUIApplication, outsideDirection: CGFloat = -1) {
+        let state = app.descendants(matching: .any).matching(identifier: "rot-state").firstMatch
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", " ready"), object: state)
         guard XCTWaiter.wait(for: [ready], timeout: 210) == .completed else {
-            XCTFail("El modelo 3D no terminó de cargar"); return
+            let shot = XCTAttachment(screenshot: app.screenshot())
+            shot.lifetime = .keepAlways
+            add(shot)
+            XCTFail("Sin señal de 3D listo. Estado: \(state.exists ? state.label : "no accesible"); lienzos: \(app.webViews.count)")
+            return
         }
         let view = app.webViews.firstMatch
         guard view.isHittable else { XCTFail("El lienzo no recibe toques"); return }
         let b = view.frame
-        let old = app.staticTexts["rot-state"].firstMatch.label
+        let old = state.label
         let start = view.coordinate(withNormalizedOffset: CGVector(dx: 0.45, dy: 0.67))
         let finish = view.coordinate(withNormalizedOffset: CGVector(dx: 0.60, dy: 0.34))
         start.press(forDuration: 0.05, thenDragTo: finish)
@@ -118,7 +132,7 @@ final class OcleanXUITests: XCTestCase {
         guard top < b.minY else { XCTFail("No hay espacio visible fuera del lienzo"); return }
         let origin = app.coordinate(withNormalizedOffset: .zero)
         let outside = origin.withOffset(CGVector(dx: b.midX - frame.minX, dy: top - frame.minY))
-        let outsideEnd = outside.withOffset(CGVector(dx: 0, dy: -65))
+        let outsideEnd = outside.withOffset(CGVector(dx: 0, dy: 65 * outsideDirection))
         outside.press(forDuration: 0.05, thenDragTo: outsideEnd)
         XCTAssertGreaterThan(abs(app.webViews.firstMatch.frame.midY - b.midY), 5, "El scroll fuera del lienzo no se movió")
     }

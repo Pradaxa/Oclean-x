@@ -161,7 +161,6 @@ struct TendenciasView: View {
                                     .frame(maxWidth: .infinity, alignment: .center)
                             }
                         }
-                        .accessibilityIdentifier("tendencias-zonas")
                         .id("tendencias-zonas-anchor")
                     }
 
