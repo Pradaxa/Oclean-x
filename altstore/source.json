@@ -12,6 +12,14 @@
       "tintColor": "F2343E",
       "versions": [
         {
+          "version": "0.3.71",
+          "buildVersion": "71",
+          "date": "2026-12-11T17:33:51Z",
+          "downloadURL": "https://github.com/Pradaxa/Oclean-x/releases/download/native-v0.3.71/OcleanX-native-glass.ipa",
+          "size": 1208671,
+          "minOSVersion": "15.0"
+        },
+        {
           "version": "0.3.68",
           "buildVersion": "68",
           "date": "2026-12-11T12:45:00Z",
