@@ -123,9 +123,11 @@ struct ScoreRing: View {
     var size: CGFloat = 64
     var body: some View {
         ZStack {
-            Circle().stroke(Color.white.opacity(0.12), lineWidth: size * 0.09)
+            // Trazo dentro del marco: sin inset, mitad del grosor queda fuera
+            // y la tarjeta/fila lo corta (captura de Adrian, nota 77).
+            Circle().inset(by: size * 0.045).stroke(Color.white.opacity(0.12), lineWidth: size * 0.09)
             if let s = score {
-                Circle()
+                Circle().inset(by: size * 0.045)
                     .trim(from: 0, to: CGFloat(s) / 100)
                     .stroke(ringColor(s), style: StrokeStyle(lineWidth: size * 0.09, lineCap: .round))
                     .rotationEffect(.degrees(-90))

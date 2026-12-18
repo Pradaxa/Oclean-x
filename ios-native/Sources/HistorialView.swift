@@ -100,6 +100,7 @@ struct SwipeDeleteRow: View {
 
     @State private var offset: CGFloat = 0
     @State private var dragBase: CGFloat? = nil
+    @State private var suppressTapUntil = Date.distantPast
     private let reveal: CGFloat = 84
 
     private var isOpen: Bool { openRow == session.ts }
@@ -107,22 +108,24 @@ struct SwipeDeleteRow: View {
     var body: some View {
         ZStack(alignment: .trailing) {
             if canDelete && offset < 0 {
+                // Estética captura de Adrian (Notas): cápsula roja flotante,
+                // papelera blanca, Liquid Glass nativo con tinte en iOS 26.
                 Button(role: .destructive, action: onDelete) {
-                    VStack(spacing: 2) {
-                        Image(systemName: "trash.fill").font(.body)
-                        if -offset > 56 { Text("Eliminar").font(.caption2.weight(.semibold)) }
-                    }
-                    .foregroundColor(.white)
-                    .frame(width: -offset)
-                    .frame(height: 64)
-                    .background(Theme.accent)
-                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    Image(systemName: "trash.fill")
+                        .font(.title3.weight(.semibold))
+                        .foregroundColor(.white)
+                        .frame(width: max(44, -offset - 8), height: 52)
+                        .modifier(RedGlassCapsule())
                 }
+                .padding(.trailing, 4)
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("session-delete")
                 .accessibilityLabel("Eliminar registro")
             }
             Button(action: {
+                // Al soltar tras deslizar, el toque de la fila se dispara y
+                // cerraba lo recién abierto: se ignora ese toque fantasma.
+                guard Date() > suppressTapUntil else { return }
                 if isOpen { close() } else { onTap() }
             }) {
                 HStack(spacing: 14) {
@@ -164,6 +167,9 @@ struct SwipeDeleteRow: View {
                 }
                 .onEnded { v in
                     guard canDelete else { return }
+                    if abs(v.translation.width) > 18 {
+                        suppressTapUntil = Date().addingTimeInterval(0.35)
+                    }
                     let predicted = (dragBase ?? 0) + v.predictedEndTranslation.width
                     dragBase = nil
                     if offset < -reveal / 2 || predicted < -reveal {
@@ -188,56 +194,100 @@ struct SwipeDeleteRow: View {
     }
 }
 
+/* Cápsula roja Liquid Glass: cristal nativo con tinte en iOS 26,
+   rojo sólido recortado en cápsula antes. */
+struct RedGlassCapsule: ViewModifier {
+    func body(content: Content) -> some View {
+        #if swift(>=6.2)
+        if #available(iOS 26, *) {
+            content.glassEffect(.regular.tint(Color.red).interactive(), in: Capsule())
+        } else {
+            content.background(Capsule().fill(Color.red))
+        }
+        #else
+        content.background(Capsule().fill(Color.red))
+        #endif
+    }
+}
+
 struct SessionDetailSheet: View {
     let session: BrushSession
     @Environment(\.dismiss) var dismiss
 
+    /* Todo de un vistazo, sin scroll vertical (pedido de Adrian): así la
+       hoja se cierra deslizando hacia abajo desde cualquier zona menos la
+       mandíbula, cuyo gesto gira el render. La mandíbula absorbe el alto
+       sobrante; el resto es compacto y fijo. */
     var body: some View {
         ZStack {
             Theme.bgGradient.ignoresSafeArea()
-            ScrollView {
-                VStack(spacing: 16) {
-                    HStack {
-                        Spacer()
-                        Button(action: { dismiss() }) {
-                            Image(systemName: "xmark.circle.fill").font(.title2)
-                                .foregroundColor(.secondary)
-                                .symbolRenderingMode(.hierarchical)
-                        }
-                        .accessibilityIdentifier("detail-close")
+            VStack(spacing: 10) {
+                HStack(alignment: .top) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(schemeName(session.pnum)).font(.title3.bold())
+                        Text("\(fmtDay(session.ts)) · \(fmtTime(session.ts))")
+                            .font(.subheadline).foregroundColor(.secondary)
+                        Text("⏱ \(fmtDur(session.dur)) · Cobertura \(session.coverage.map { "\($0)%" } ?? "—")")
+                            .font(.subheadline).foregroundColor(.secondary)
                     }
-                    Text(schemeName(session.pnum)).font(.title2.bold())
-                    Text("\(fmtDay(session.ts)) · \(fmtTime(session.ts))").foregroundColor(.secondary)
-                    ScoreRing(score: session.score, size: 86)
-                    Text("⏱ \(fmtDur(session.dur)) · Cobertura \(session.coverage.map { "\($0)%" } ?? "—")")
-                        .foregroundColor(.secondary)
-                    if let zc = zoneClasses(session) {
-                        GlassCard {
-                            DentureView(classes: zc, isolatesScroll: true).frame(height: 340)
-                        }
-                    } else {
-                        Text("Sin datos de zonas").foregroundColor(.secondary).padding(.vertical, 40)
+                    Spacer()
+                    ScoreRing(score: session.score, size: 64)
+                    Button(action: { dismiss() }) {
+                        Image(systemName: "xmark.circle.fill").font(.title2)
+                            .foregroundColor(.secondary)
+                            .symbolRenderingMode(.hierarchical)
                     }
-                    if let z = session.zones {
-                        let zc = zoneClasses(session) ?? Array(repeating: .none, count: 8)
-                        GlassCard {
-                            VStack(spacing: 10) {
-                                ForEach(0..<8, id: \.self) { i in
-                                    HStack(spacing: 10) {
-                                        Circle().fill(dotColor(zc[i])).frame(width: 8, height: 8)
-                                        Text(ZONES_FULL[i]).font(.caption).foregroundColor(.secondary)
-                                        Spacer()
-                                        Text("\(z[i])").font(.caption.monospacedDigit())
-                                    }
+                    .accessibilityIdentifier("detail-close")
+                }
+                if let zc = zoneClasses(session) {
+                    GlassCard {
+                        DentureView(classes: zc, isolatesScroll: true)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    }
+                    .frame(maxHeight: .infinity)
+                    .layoutPriority(1)
+                } else {
+                    Text("Sin datos de zonas").foregroundColor(.secondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                if let z = session.zones {
+                    let zc = zoneClasses(session) ?? Array(repeating: .none, count: 8)
+                    GlassCard {
+                        LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading),
+                                            GridItem(.flexible(), alignment: .leading)],
+                                  alignment: .leading, spacing: 6) {
+                            ForEach(0..<8, id: \.self) { i in
+                                HStack(spacing: 6) {
+                                    Circle().fill(dotColor(zc[i])).frame(width: 7, height: 7)
+                                    Text(ZONES_FULL[i]).font(.caption2).foregroundColor(.secondary)
+                                        .lineLimit(1).minimumScaleFactor(0.8)
+                                    Spacer(minLength: 4)
+                                    Text("\(z[i])").font(.caption2.monospacedDigit())
                                 }
                             }
                         }
                     }
                 }
-                .padding(16)
             }
+            .padding(16)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .modifier(SheetDragClose())
     }
 
     private func dotColor(_ c: ZoneClass) -> Color { zoneColor(c) }
+}
+
+/* Hoja a pantalla completa con tirador: deslizar abajo cierra (nativo).
+   Sin scroll dentro, el gesto no compite salvo en la mandíbula. */
+struct SheetDragClose: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 16, *) {
+            content
+                .presentationDetents([.large])
+                .presentationDragIndicator(.visible)
+        } else {
+            content
+        }
+    }
 }

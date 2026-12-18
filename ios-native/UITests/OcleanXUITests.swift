@@ -28,7 +28,10 @@ final class OcleanXUITests: XCTestCase {
         let app = launch(["-seedDeleteTest", "-openTab", "historial"])
         let rows = app.buttons["session-row"]
         XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 15), "no hay filas de historial")
-        XCTAssertEqual(rows.count, 2, "deberían salir los 2 registros sembrados")
+        let two = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "count == 2"), object: rows)
+        XCTAssertEqual(XCTWaiter.wait(for: [two], timeout: 15), .completed,
+                       "deberían salir los 2 registros sembrados")
         // Deslizar la primera fila (22:05, 1:00, nota 50) a la izquierda.
         let row = rows.firstMatch
         let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
@@ -36,6 +39,10 @@ final class OcleanXUITests: XCTestCase {
         start.press(forDuration: 0.05, thenDragTo: end)
         let delete = app.buttons["session-delete"].firstMatch
         XCTAssertTrue(delete.waitForExistence(timeout: 8), "no apareció el botón Eliminar al deslizar")
+        // Al soltar el dedo el botón se queda a la vista (pedido de Adrian).
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertTrue(delete.exists && delete.isHittable,
+                      "el botón Eliminar no se mantuvo tras soltar")
         delete.tap()
         let gone = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "count == 1"), object: rows)
@@ -114,7 +121,7 @@ final class OcleanXUITests: XCTestCase {
     }
     func testDetalleGiraSinDesplazarLaHoja() throws {
         let app = launch(["-seedDemo", "-openTab", "historial", "-openDetailBad"])
-        verifyIsolatedRotation(in: app)
+        verifyIsolatedRotation(in: app, closesSheet: true)
     }
 
     func testTendenciasGiraSinDesplazarLaPantalla() throws {
@@ -132,7 +139,7 @@ final class OcleanXUITests: XCTestCase {
         verifyIsolatedRotation(in: app, outsideDirection: 1)
     }
 
-    private func verifyIsolatedRotation(in app: XCUIApplication, outsideDirection: CGFloat = -1) {
+    private func verifyIsolatedRotation(in app: XCUIApplication, outsideDirection: CGFloat = -1, closesSheet: Bool = false) {
         let state = app.descendants(matching: .any).matching(identifier: "rot-state").firstMatch
         let ready = XCTNSPredicateExpectation(predicate: NSPredicate(format: "label CONTAINS %@", " ready"), object: state)
         guard XCTWaiter.wait(for: [ready], timeout: 210) == .completed else {
@@ -159,9 +166,20 @@ final class OcleanXUITests: XCTestCase {
         guard top < b.minY else { XCTFail("No hay espacio visible fuera del lienzo"); return }
         let origin = app.coordinate(withNormalizedOffset: .zero)
         let outside = origin.withOffset(CGVector(dx: b.midX - frame.minX, dy: top - frame.minY))
-        let outsideEnd = outside.withOffset(CGVector(dx: 0, dy: 65 * outsideDirection))
-        outside.press(forDuration: 0.05, thenDragTo: outsideEnd)
-        XCTAssertGreaterThan(abs(app.webViews.firstMatch.frame.midY - b.midY), 5, "El scroll fuera del lienzo no se movió")
+        if closesSheet {
+            // Detalle sin scroll: deslizar abajo fuera de la mandíbula cierra la hoja.
+            let end = outside.withOffset(CGVector(dx: 0, dy: 420))
+            outside.press(forDuration: 0.05, thenDragTo: end)
+            let gone = XCTNSPredicateExpectation(
+                predicate: NSPredicate(format: "exists == false"),
+                object: app.buttons["detail-close"].firstMatch)
+            XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 8), .completed,
+                           "la hoja no se cerró deslizando abajo fuera de la mandíbula")
+        } else {
+            let outsideEnd = outside.withOffset(CGVector(dx: 0, dy: 65 * outsideDirection))
+            outside.press(forDuration: 0.05, thenDragTo: outsideEnd)
+            XCTAssertGreaterThan(abs(app.webViews.firstMatch.frame.midY - b.midY), 5, "El scroll fuera del lienzo no se movió")
+        }
     }
 
 }
