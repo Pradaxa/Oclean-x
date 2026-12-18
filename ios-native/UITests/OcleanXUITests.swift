@@ -22,6 +22,33 @@ final class OcleanXUITests: XCTestCase {
                       "el detalle no abrió al tocar la fila")
     }
 
+    // Deslizar un registro del Historial a la izquierda revela Eliminar;
+    // al eliminar desaparece y Tendencias recalcula sin él.
+    func testHistorialDeslizarEliminarYTendencias() throws {
+        let app = launch(["-seedDeleteTest", "-openTab", "historial"])
+        let rows = app.buttons["session-row"]
+        XCTAssertTrue(rows.firstMatch.waitForExistence(timeout: 15), "no hay filas de historial")
+        XCTAssertEqual(rows.count, 2, "deberían salir los 2 registros sembrados")
+        // Deslizar la primera fila (22:05, 1:00, nota 50) a la izquierda.
+        let row = rows.firstMatch
+        let start = row.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.5))
+        let end = row.coordinate(withNormalizedOffset: CGVector(dx: 0.25, dy: 0.5))
+        start.press(forDuration: 0.05, thenDragTo: end)
+        let delete = app.buttons["session-delete"].firstMatch
+        XCTAssertTrue(delete.waitForExistence(timeout: 8), "no apareció el botón Eliminar al deslizar")
+        delete.tap()
+        let gone = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "count == 1"), object: rows)
+        XCTAssertEqual(XCTWaiter.wait(for: [gone], timeout: 8), .completed,
+                       "el registro no desapareció del Historial")
+        // Tendencias sin el borrado: queda el de 2:00 con nota 92.
+        app.tabBars.buttons["Tendencias"].tap()
+        XCTAssertTrue(app.staticTexts["Media: 2:00 · la línea marca 2"].waitForExistence(timeout: 10),
+                      "Tendencias no recalculó la duración sin el registro borrado")
+        XCTAssertTrue(app.staticTexts["Media: 92 sobre 100"].exists,
+                      "Tendencias no recalculó la puntuación sin el registro borrado")
+    }
+
     // Tendencias muestra sus tres tarjetas (pedido de Adrián 02:03, 13-nov).
     func testTendenciasMuestraTarjetas() throws {
         let app = launch(["-seedDemo", "-openTab", "tendencias"])

@@ -183,6 +183,10 @@ func parseSessionRecord(_ r: [UInt8]) -> BrushSession? {
 
 final class BrushStore: ObservableObject {
     @Published var sessions: [BrushSession] = []
+    /* Registros borrados a mano en Historial (ts). Sin esta lista, la
+       siguiente sincronización los resucitaría desde la memoria del cepillo
+       y volverían a Historial y Tendencias. */
+    var deletedTs: [Double] = []
     @Published var battery: Int? = nil
     @Published var headDays: Int? = nil      // contador del cepillo (0302); ya no se usa para el recordatorio
     @Published var headTimes: Int? = nil
@@ -253,6 +257,7 @@ final class BrushStore: ObservableObject {
         var brushMode: Int?; var areaRemind: Bool
         var model: String?; var pending: PendingSettings; var lastSync: Double?
         var ajMode: Int?; var ajPower: Int?; var ajDuration: Int?
+        var deletedTs: [Double]?
     }
 
     init() {
@@ -276,6 +281,22 @@ final class BrushStore: ObservableObject {
             areaRemind = true
             lastSync = Date().timeIntervalSince1970 * 1000; lastSess = 0
         }
+        // Solo pruebas UI: dos registros reales de hoy para deslizar y eliminar.
+        if ProcessInfo.processInfo.arguments.contains("-seedDeleteTest") {
+            let cal = Calendar.current
+            func at(_ h: Int, _ m: Int) -> Double {
+                var c = cal.dateComponents([.year,.month,.day], from: Date())
+                c.hour = h; c.minute = m
+                return (cal.date(from: c) ?? Date()).timeIntervalSince1970 * 1000
+            }
+            sessions = [
+                BrushSession(ts: at(22,5), pnum: 88, dur: 60, durSched: 80, score: 50,
+                             zones: [80,40,20,0,90,60,30,10], coverage: 63, sample: nil),
+                BrushSession(ts: at(7,42), pnum: 0, dur: 120, durSched: 120, score: 92,
+                             zones: [120,110,90,80,115,100,70,60], coverage: 88, sample: nil)
+            ]
+            deletedTs = []
+        }
     }
 
     static func samples() -> [BrushSession] {
@@ -296,6 +317,8 @@ final class BrushStore: ObservableObject {
     func mergeSession(_ s: BrushSession) -> Bool {
         // Menos de 10 s no es un cepillado (pedido de Adrián 15:18): no se guarda.
         if let d = s.dur, d < 10 { return false }
+        // Borrado a mano en Historial: ni el cepillo ni una copia lo resucitan.
+        if deletedTs.contains(s.ts) { return false }
         if let i = sessions.firstIndex(where: { $0.ts == s.ts }) {
             var ex = sessions[i]; var changed = false
             if ex.pnum == nil, s.pnum != nil { ex.pnum = s.pnum; changed = true }
@@ -312,6 +335,15 @@ final class BrushStore: ObservableObject {
     }
 
     func sortSessions() { sessions.sort { $0.ts > $1.ts } }
+
+    /* Eliminar un registro del Historial: fuera de sessions (Tendencias
+       recalcula solo, lee de sessions) y apuntado en deletedTs para que la
+       sincronización no lo traiga de vuelta. */
+    func deleteSession(_ s: BrushSession) {
+        sessions.removeAll { $0.ts == s.ts }
+        if s.sample != true && !deletedTs.contains(s.ts) { deletedTs.append(s.ts) }
+        save()
+    }
     func newestSession() -> BrushSession? { sessions.first }
 
     func sessionsOn(_ day: Date) -> [BrushSession] {
@@ -335,7 +367,7 @@ final class BrushStore: ObservableObject {
     }
 
     func wipe() {
-        sessions = []; battery = nil; headTimes = nil; headDays = nil; headChangedAt = nil
+        sessions = []; deletedTs = []; battery = nil; headTimes = nil; headDays = nil; headChangedAt = nil
         model = nil; lastSync = nil; lastSess = -1
         brushMode = nil; areaRemind = false
         pending = PendingSettings()
@@ -347,7 +379,8 @@ final class BrushStore: ObservableObject {
         let p = Persisted(sessions: sessions, battery: battery, headDays: headDays, headTimes: headTimes, headChangedAt: headChangedAt,
                           brushMode: brushMode, areaRemind: areaRemind,
                           model: model, pending: pending, lastSync: lastSync,
-                          ajMode: ajMode, ajPower: ajPower, ajDuration: ajDuration)
+                          ajMode: ajMode, ajPower: ajPower, ajDuration: ajDuration,
+                          deletedTs: deletedTs)
         if let d = try? JSONEncoder().encode(p) { try? d.write(to: fileURL, options: .atomic) }
     }
 
@@ -359,6 +392,8 @@ final class BrushStore: ObservableObject {
         model = p.model; pending = p.pending; lastSync = p.lastSync
         ajMode = p.ajMode ?? 0; ajPower = p.ajPower ?? 16; ajDuration = p.ajDuration ?? 120
         headChangedAt = p.headChangedAt
+        deletedTs = p.deletedTs ?? []
+        sessions.removeAll { deletedTs.contains($0.ts) }
         /* Migración al recordatorio local (13-nov): si nunca marcó un cambio
            pero el cepillo decía cuántos días llevaba el cabezal, la cuenta
            atrás arranca desde ahí para que no pierda lo que ya llevaba. */

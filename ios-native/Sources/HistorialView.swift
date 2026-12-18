@@ -3,6 +3,7 @@ import SwiftUI
 struct HistorialView: View {
     @EnvironmentObject var store: BrushStore
     @State private var detail: BrushSession? = nil
+    @State private var openRow: Double? = nil   // ts de la fila con Eliminar visible
 
     private var shown: [BrushSession] {
         store.sessions.isEmpty ? BrushStore.samples() : store.sessions
@@ -41,25 +42,18 @@ struct HistorialView: View {
                             GlassCard {
                                 VStack(spacing: 0) {
                                     ForEach(Array(list.enumerated()), id: \.element.id) { i, s in
-                                        Button(action: { detail = s }) {
-                                            HStack(spacing: 14) {
-                                                ScoreRing(score: s.score, size: 44)
-                                                VStack(alignment: .leading, spacing: 3) {
-                                                    Text(schemeName(s.pnum)).font(.subheadline.weight(.semibold))
-                                                    Text("\(fmtTime(s.ts)) · ⏱ \(fmtDur(s.dur)) · Cobertura \(s.coverage.map { "\($0)%" } ?? "—")")
-                                                        .foregroundColor(.secondary).font(.caption)
+                                        SwipeDeleteRow(
+                                            session: s,
+                                            canDelete: !isSample && s.sample != true,
+                                            openRow: $openRow,
+                                            onTap: { detail = s },
+                                            onDelete: {
+                                                if detail?.ts == s.ts { detail = nil }
+                                                withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) {
+                                                    store.deleteSession(s)
                                                 }
-                                                Spacer()
-                                                if s.sample == true {
-                                                    Text("Ejemplo").font(.caption2).foregroundColor(.secondary)
-                                                }
-                                                Image(systemName: "chevron.right").foregroundColor(.secondary).font(.caption)
                                             }
-                                            .padding(.vertical, 10)
-                                            .contentShape(Rectangle())
-                                        }
-                                        .buttonStyle(.plain)
-                                        .accessibilityIdentifier("session-row")
+                                        )
                                         if i < list.count - 1 { Divider().background(Color.white.opacity(0.08)) }
                                     }
                                 }
@@ -88,6 +82,109 @@ struct HistorialView: View {
                 detail = first
             }
         }
+    }
+}
+
+
+/* Fila del Historial: deslizar a la izquierda revela Eliminar solo en el
+   hueco que la fila libera, siguiendo el dedo (regla del Mapa). No es un
+   List con swipeActions porque las filas viven en la tarjeta de cristal
+   agrupada por día y el diseño no se toca. Al eliminar, el registro sale
+   de store.sessions y Tendencias recalcula sin él. */
+struct SwipeDeleteRow: View {
+    let session: BrushSession
+    let canDelete: Bool
+    @Binding var openRow: Double?
+    let onTap: () -> Void
+    let onDelete: () -> Void
+
+    @State private var offset: CGFloat = 0
+    @State private var dragBase: CGFloat? = nil
+    private let reveal: CGFloat = 84
+
+    private var isOpen: Bool { openRow == session.ts }
+
+    var body: some View {
+        ZStack(alignment: .trailing) {
+            if canDelete && offset < 0 {
+                Button(role: .destructive, action: onDelete) {
+                    VStack(spacing: 2) {
+                        Image(systemName: "trash.fill").font(.body)
+                        if -offset > 56 { Text("Eliminar").font(.caption2.weight(.semibold)) }
+                    }
+                    .foregroundColor(.white)
+                    .frame(width: -offset)
+                    .frame(height: 64)
+                    .background(Theme.accent)
+                    .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("session-delete")
+                .accessibilityLabel("Eliminar registro")
+            }
+            Button(action: {
+                if isOpen { close() } else { onTap() }
+            }) {
+                HStack(spacing: 14) {
+                    ScoreRing(score: session.score, size: 44)
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(schemeName(session.pnum)).font(.subheadline.weight(.semibold))
+                        Text("\(fmtTime(session.ts)) · ⏱ \(fmtDur(session.dur)) · Cobertura \(session.coverage.map { "\($0)%" } ?? "—")")
+                            .foregroundColor(.secondary).font(.caption)
+                    }
+                    Spacer()
+                    if session.sample == true {
+                        Text("Ejemplo").font(.caption2).foregroundColor(.secondary)
+                    }
+                    Image(systemName: "chevron.right").foregroundColor(.secondary).font(.caption)
+                }
+                .padding(.vertical, 10)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("session-row")
+            .accessibilityAction(named: "Eliminar") { if canDelete { onDelete() } }
+            .offset(x: offset)
+        }
+        .clipped()
+        // Simultáneo: el scroll vertical sigue funcionando empezando en la fila.
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 18)
+                .onChanged { v in
+                    guard canDelete else { return }
+                    // Solo gesto horizontal: el vertical es para el ScrollView.
+                    guard abs(v.translation.width) > abs(v.translation.height) else { return }
+                    if dragBase == nil { dragBase = isOpen ? -reveal : 0 }
+                    let raw = (dragBase ?? 0) + v.translation.width
+                    // Resistencia tipo goma más allá del botón y a la derecha.
+                    if raw < -reveal { offset = -reveal + (raw + reveal) * 0.25 }
+                    else if raw > 0 { offset = raw * 0.15 }
+                    else { offset = raw }
+                    if offset < -20 && openRow != session.ts { openRow = session.ts }
+                }
+                .onEnded { v in
+                    guard canDelete else { return }
+                    let predicted = (dragBase ?? 0) + v.predictedEndTranslation.width
+                    dragBase = nil
+                    if offset < -reveal / 2 || predicted < -reveal {
+                        openRow = session.ts
+                        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { offset = -reveal }
+                    } else {
+                        close()
+                    }
+                }
+        )
+        .onChange(of: openRow) { new in
+            // Solo una fila abierta: al abrir otra, esta se cierra.
+            if new != session.ts && offset != 0 {
+                withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { offset = 0 }
+            }
+        }
+    }
+
+    private func close() {
+        if isOpen { openRow = nil }
+        withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { offset = 0 }
     }
 }
 
