@@ -213,6 +213,7 @@ struct RedGlassCapsule: ViewModifier {
 struct SessionDetailSheet: View {
     let session: BrushSession
     @Environment(\.dismiss) var dismiss
+    @StateObject private var renderLock = ScrollLock()
 
     /* Disposición de siempre (captura de Adrian): título centrado, fecha,
        anillo grande, duración/cobertura, render y zonas en 1 columna.
@@ -239,7 +240,7 @@ struct SessionDetailSheet: View {
                     .frame(maxWidth: .infinity)
                     if let zc = zoneClasses(session) {
                         GlassCard {
-                            DentureView(classes: zc, isolatesScroll: true)
+                            DentureView(classes: zc, scrollLock: renderLock, isolatesScroll: true)
                                 .frame(maxWidth: .infinity)
                                 .frame(height: renderHeight(geo.size.height))
                         }
@@ -268,7 +269,6 @@ struct SessionDetailSheet: View {
                             }
                         }
                     }
-                    Spacer(minLength: 0)
                 }
                 .padding(16)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -289,24 +289,30 @@ struct SessionDetailSheet: View {
             .padding(16)
         }
         .modifier(SheetDragClose())
+        // Mientras el dedo gira el render, la hoja no se puede cerrar:
+        // deslizar sobre la mandíbula solo mueve la mandíbula.
+        .interactiveDismissDisabled(renderLock.locked)
     }
 
-    /* Render reducido en proporción: ~34% del alto de la hoja, con suelo
+    /* Render reducido en proporción: ~32% del alto de la hoja, con suelo
        y techo para que todo entre sin scroll en cualquier iPhone. */
     private func renderHeight(_ sheetHeight: CGFloat) -> CGFloat {
-        min(300, max(200, sheetHeight * 0.34))
+        min(285, max(190, sheetHeight * 0.32))
     }
 
     private func dotColor(_ c: ZoneClass) -> Color { zoneColor(c) }
 }
 
-/* Hoja a pantalla completa con tirador: deslizar abajo cierra (nativo).
-   Sin scroll dentro, el gesto no compite salvo en la mandíbula. */
+/* Hoja NO a pantalla completa (captura de Adrian): se ve el Historial
+   arriba y todo el detalle entra de un vistazo. Deslizar abajo fuera del
+   render cierra (nativo); sobre el render solo gira la mandíbula. */
 struct SheetDragClose: ViewModifier {
     func body(content: Content) -> some View {
         if #available(iOS 16, *) {
             content
-                .presentationDetents([.large])
+                // Alto justo del contenido: ni pantalla completa ni hueco
+                // vacío abajo; arriba se sigue viendo el Historial.
+                .presentationDetents([.height(min(688, UIScreen.main.bounds.height * 0.88))])
                 .presentationDragIndicator(.visible)
         } else {
             content
