@@ -296,9 +296,11 @@ struct SessionDetailSheet: View {
                 .allowsHitTesting(false)
         }
         // Pegada a laterales y abajo del todo, mismo límite superior que
-        // la hoja flotante (su alto más el margen inferior que dejaba).
+        // la hoja flotante: alto anterior más el safe area inferior, y
+        // sin respetar ese safe area para llegar al borde de la pantalla.
         .frame(maxWidth: .infinity)
-        .frame(height: min(688, UIScreen.main.bounds.height * 0.88) + 14)
+        .frame(height: min(688, UIScreen.main.bounds.height * 0.88) + 14 + bottomInset)
+        .ignoresSafeArea(.container, edges: .bottom)
         .modifier(TopRoundedClip(radius: 38))
         .shadow(color: .black.opacity(0.4), radius: 24, x: 0, y: -6)
         .offset(y: dragOffset)
@@ -328,7 +330,13 @@ struct SessionDetailSheet: View {
     /* Render reducido en proporción: ~32% del alto de la hoja, con suelo
        y techo para que todo entre sin scroll en cualquier iPhone. */
     private func renderHeight(_ sheetHeight: CGFloat) -> CGFloat {
-        min(285, max(190, sheetHeight * 0.32))
+        min(285, max(190, (sheetHeight - bottomInset) * 0.32))
+    }
+
+    private var bottomInset: CGFloat {
+        UIApplication.shared.connectedScenes
+            .compactMap { ($0 as? UIWindowScene)?.keyWindow?.safeAreaInsets.bottom }
+            .first ?? 0
     }
 
     private func dotColor(_ c: ZoneClass) -> Color { zoneColor(c) }
@@ -347,36 +355,76 @@ struct TopRoundedClip: ViewModifier {
     }
 }
 
-/* X Liquid Glass nativa: estilo de botón cristal del sistema en iOS 26,
-   círculo de material antes. */
+/* X Liquid Glass nativa: efecto cristal interactivo del sistema en
+   círculo en iOS 26, con el borde claro de siempre para que se lea
+   como cristal sobre el fondo oscuro; círculo de material antes. */
 struct GlassCloseButton: ViewModifier {
     func body(content: Content) -> some View {
         #if swift(>=6.2)
         if #available(iOS 26, *) {
-            content.buttonStyle(.glass).buttonBorderShape(.circle)
+            content.buttonStyle(.plain)
+                .glassEffect(.regular.interactive(), in: Circle())
+                .overlay(
+                    Circle().stroke(LinearGradient(colors: [Color.white.opacity(0.45), Color.white.opacity(0.10)],
+                                                   startPoint: .topLeading, endPoint: .bottomTrailing),
+                                    lineWidth: 1)
+                        .allowsHitTesting(false)
+                )
+                .shadow(color: .black.opacity(0.35), radius: 10, x: 0, y: 4)
         } else {
             content.buttonStyle(.plain)
                 .background(Circle().fill(.ultraThinMaterial))
+                .overlay(Circle().stroke(Color.white.opacity(0.32), lineWidth: 1).allowsHitTesting(false))
         }
         #else
         content.buttonStyle(.plain)
             .background(Circle().fill(.ultraThinMaterial))
+            .overlay(Circle().stroke(Color.white.opacity(0.32), lineWidth: 1).allowsHitTesting(false))
         #endif
     }
 }
 
-/* Recuadro Liquid Glass actual: cristal nativo del sistema en iOS 26,
-   material recortado en la misma esquina antes. */
+/* Recuadro Liquid Glass actual: cristal nativo del sistema en iOS 26
+   más el brillo y borde claro de la tarjeta de siempre (GlassCard):
+   el glassEffect solo, sobre fondo oscuro, se ve plano y apagado.
+   Material recortado en la misma esquina antes de iOS 26. */
 struct NativeGlassCard: ViewModifier {
     func body(content: Content) -> some View {
         #if swift(>=6.2)
         if #available(iOS 26, *) {
-            content.glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+            content
+                .glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+                .modifier(GlassEdge())
         } else {
-            content.background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.ultraThinMaterial))
+            content
+                .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.ultraThinMaterial))
+                .modifier(GlassEdge())
         }
         #else
-        content.background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.ultraThinMaterial))
+        content
+            .background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.ultraThinMaterial))
+            .modifier(GlassEdge())
         #endif
+    }
+}
+
+/* Brillo superior y borde en degradado, copia de GlassCard. */
+struct GlassEdge: ViewModifier {
+    func body(content: Content) -> some View {
+        content
+            .overlay(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .fill(LinearGradient(colors: [Color.white.opacity(0.07), Color.clear],
+                                         startPoint: .topLeading, endPoint: .center))
+                    .allowsHitTesting(false)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 22, style: .continuous)
+                    .stroke(LinearGradient(colors: [Color.white.opacity(0.32), Color.white.opacity(0.07)],
+                                           startPoint: .topLeading, endPoint: .bottomTrailing),
+                            lineWidth: 1)
+                    .allowsHitTesting(false)
+            )
+            .shadow(color: .black.opacity(0.35), radius: 16, x: 0, y: 8)
     }
 }
