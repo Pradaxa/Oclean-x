@@ -113,41 +113,51 @@ final class ScrollLock: ObservableObject {
     @Published var locked = false
 }
 
-/* El pan del scroll padre espera a este reconocedor sobre el lienzo. El
-   reconocedor solo arbitra el scroll: no debe ganar contra WebKit ni cancelar
-   sus toques (giro, pellizco y doble toque siguen dentro del lienzo). */
-private final class DenturePanGuard: UIPanGestureRecognizer {
-    override func canPrevent(_ preventedGestureRecognizer: UIGestureRecognizer) -> Bool { false }
-    override func canBePrevented(by preventingGestureRecognizer: UIGestureRecognizer) -> Bool { false }
-}
-
-private final class GuardedDentureWebView: WKWebView {
-    private let panGuard = DenturePanGuard(target: nil, action: nil)
-    private weak var linkedScroll: UIScrollView?
+/* El pan del scroll padre Y el pan de la hoja (sheet) esperan a este
+   reconocedor sobre el lienzo: deslizar sobre el render solo gira la
+   mandíbula, nunca mueve la ficha ni el scroll de detrás. No cancela los
+   toques de WebKit (giro, pellizco y doble toque siguen dentro). */
+private final class GuardedDentureWebView: WKWebView, UIGestureRecognizerDelegate {
+    private let panGuard = UIPanGestureRecognizer(target: nil, action: nil)
+    private var linked: Set<ObjectIdentifier> = []
 
     override init(frame: CGRect, configuration: WKWebViewConfiguration) {
         super.init(frame: frame, configuration: configuration)
         panGuard.cancelsTouchesInView = false
         panGuard.delaysTouchesBegan = false
         panGuard.delaysTouchesEnded = false
+        panGuard.delegate = self
         addGestureRecognizer(panGuard)
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    override func didMoveToSuperview() { super.didMoveToSuperview(); linkParentScroll() }
-    override func didMoveToWindow() { super.didMoveToWindow(); linkParentScroll() }
+    // Simultáneo con los gestos internos de WebKit: el guard solo arbitra
+    // contra scroll/hoja, no le roba el toque al lienzo.
+    func gestureRecognizer(_ g: UIGestureRecognizer,
+                           shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool { true }
 
-    private func linkParentScroll() {
+    override func didMoveToSuperview() { super.didMoveToSuperview(); linkAncestors() }
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        linkAncestors()
+        // La hoja instala su pan al presentar: reintentar tras el layout.
+        DispatchQueue.main.async { [weak self] in self?.linkAncestors() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in self?.linkAncestors() }
+    }
+    override func layoutSubviews() { super.layoutSubviews(); linkAncestors() }
+
+    private func linkAncestors() {
+        guard window != nil else { return }
         var v = superview
         while let cur = v {
-            if let sv = cur as? UIScrollView, sv.isScrollEnabled {
-                if linkedScroll !== sv {
-                    sv.panGestureRecognizer.require(toFail: panGuard)
-                    linkedScroll = sv
+            for g in cur.gestureRecognizers ?? [] where g is UIPanGestureRecognizer {
+                let id = ObjectIdentifier(g)
+                if !linked.contains(id) {
+                    g.require(toFail: panGuard)
+                    linked.insert(id)
                 }
-                return
             }
             v = cur.superview
         }
