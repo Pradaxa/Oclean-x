@@ -2,7 +2,7 @@ import SwiftUI
 
 struct HistorialView: View {
     @EnvironmentObject var store: BrushStore
-    @State private var detail: BrushSession? = nil
+    @Binding var detail: BrushSession?
     @State private var openRow: Double? = nil   // ts de la fila con Eliminar visible
 
     private var shown: [BrushSession] {
@@ -46,7 +46,7 @@ struct HistorialView: View {
                                             session: s,
                                             canDelete: !isSample && s.sample != true,
                                             openRow: $openRow,
-                                            onTap: { detail = s },
+                                            onTap: { withAnimation(.spring(response: 0.42, dampingFraction: 0.9)) { detail = s } },
                                             onDelete: {
                                                 if detail?.ts == s.ts { detail = nil }
                                                 withAnimation(.spring(response: 0.35, dampingFraction: 0.9)) {
@@ -69,9 +69,6 @@ struct HistorialView: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 30)
             }
-        }
-        .sheet(item: $detail) { s in
-            SessionDetailSheet(session: s)
         }
         .onAppear {
             let a = ProcessInfo.processInfo.arguments
@@ -212,8 +209,10 @@ struct RedGlassCapsule: ViewModifier {
 
 struct SessionDetailSheet: View {
     let session: BrushSession
-    @Environment(\.dismiss) var dismiss
+    let onClose: () -> Void
     @StateObject private var renderLock = ScrollLock()
+    @State private var dragOffset: CGFloat = 0
+    @State private var dragFromRender = false
 
     /* Disposición de siempre (captura de Adrian): título centrado, fecha,
        anillo grande, duración/cobertura, render y zonas en 1 columna.
@@ -239,11 +238,11 @@ struct SessionDetailSheet: View {
                     }
                     .frame(maxWidth: .infinity)
                     if let zc = zoneClasses(session) {
-                        GlassCard {
-                            DentureView(classes: zc, scrollLock: renderLock, isolatesScroll: true)
-                                .frame(maxWidth: .infinity)
-                                .frame(height: renderHeight(geo.size.height))
-                        }
+                        DentureView(classes: zc, scrollLock: renderLock, isolatesScroll: true)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: renderHeight(geo.size.height))
+                            .padding(16)
+                            .modifier(NativeGlassCard())
                     } else {
                         Text("Sin datos de zonas").foregroundColor(.secondary)
                             .frame(maxWidth: .infinity)
@@ -251,8 +250,7 @@ struct SessionDetailSheet: View {
                     }
                     if let z = session.zones {
                         let zc = zoneClasses(session) ?? Array(repeating: .none, count: 8)
-                        GlassCard {
-                            VStack(spacing: 3) {
+                        VStack(spacing: 3) {
                                 ForEach(0..<8, id: \.self) { i in
                                     HStack(spacing: 8) {
                                         Circle().fill(dotColor(zc[i]))
@@ -266,8 +264,9 @@ struct SessionDetailSheet: View {
                                     }
                                     .padding(.vertical, 2)
                                 }
-                            }
                         }
+                        .padding(16)
+                        .modifier(NativeGlassCard())
                     }
                 }
                 .padding(16)
@@ -276,11 +275,12 @@ struct SessionDetailSheet: View {
             VStack {
                 HStack {
                     Spacer()
-                    Button(action: { dismiss() }) {
-                        Image(systemName: "xmark.circle.fill").font(.title2)
-                            .foregroundColor(.secondary)
-                            .symbolRenderingMode(.hierarchical)
+                    Button(action: onClose) {
+                        Image(systemName: "xmark")
+                            .font(.body.weight(.semibold))
+                            .frame(width: 36, height: 36)
                     }
+                    .modifier(GlassCloseButton())
                     .accessibilityIdentifier("detail-close")
                     .accessibilityLabel("Cerrar detalle")
                 }
@@ -288,10 +288,41 @@ struct SessionDetailSheet: View {
             }
             .padding(16)
         }
-        .modifier(SheetDragClose())
-        // Mientras el dedo gira el render, la hoja no se puede cerrar:
-        // deslizar sobre la mandíbula solo mueve la mandíbula.
-        .interactiveDismissDisabled(renderLock.locked)
+        // Tirador como el de la hoja nativa.
+        .overlay(alignment: .top) {
+            Capsule().fill(Color.white.opacity(0.35))
+                .frame(width: 36, height: 5)
+                .padding(.top, 8)
+                .allowsHitTesting(false)
+        }
+        // Pegada a laterales y abajo del todo, mismo límite superior que
+        // la hoja flotante (su alto más el margen inferior que dejaba).
+        .frame(maxWidth: .infinity)
+        .frame(height: min(688, UIScreen.main.bounds.height * 0.88) + 14)
+        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 38, topTrailingRadius: 38, style: .continuous))
+        .shadow(color: .black.opacity(0.4), radius: 24, x: 0, y: -6)
+        .offset(y: dragOffset)
+        // Deslizar abajo fuera del render cierra; sobre la mandíbula solo
+        // gira el render (renderLock) y el panel no se mueve.
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 12)
+                .onChanged { v in
+                    if renderLock.locked { dragFromRender = true }
+                    guard !dragFromRender else { return }
+                    let dy = v.translation.height
+                    dragOffset = dy > 0 ? dy : dy * 0.15
+                }
+                .onEnded { v in
+                    let fromRender = dragFromRender
+                    dragFromRender = false
+                    guard !fromRender else { dragOffset = 0; return }
+                    if v.translation.height > 110 || v.predictedEndTranslation.height > 220 {
+                        onClose()
+                    } else {
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.88)) { dragOffset = 0 }
+                    }
+                }
+        )
     }
 
     /* Render reducido en proporción: ~32% del alto de la hoja, con suelo
@@ -303,19 +334,36 @@ struct SessionDetailSheet: View {
     private func dotColor(_ c: ZoneClass) -> Color { zoneColor(c) }
 }
 
-/* Hoja NO a pantalla completa (captura de Adrian): se ve el Historial
-   arriba y todo el detalle entra de un vistazo. Deslizar abajo fuera del
-   render cierra (nativo); sobre el render solo gira la mandíbula. */
-struct SheetDragClose: ViewModifier {
+/* X Liquid Glass nativa: estilo de botón cristal del sistema en iOS 26,
+   círculo de material antes. */
+struct GlassCloseButton: ViewModifier {
     func body(content: Content) -> some View {
-        if #available(iOS 16, *) {
-            content
-                // Alto justo del contenido: ni pantalla completa ni hueco
-                // vacío abajo; arriba se sigue viendo el Historial.
-                .presentationDetents([.height(min(688, UIScreen.main.bounds.height * 0.88))])
-                .presentationDragIndicator(.visible)
+        #if swift(>=6.2)
+        if #available(iOS 26, *) {
+            content.buttonStyle(.glass).buttonBorderShape(.circle)
         } else {
-            content
+            content.buttonStyle(.plain)
+                .background(Circle().fill(.ultraThinMaterial))
         }
+        #else
+        content.buttonStyle(.plain)
+            .background(Circle().fill(.ultraThinMaterial))
+        #endif
+    }
+}
+
+/* Recuadro Liquid Glass actual: cristal nativo del sistema en iOS 26,
+   material recortado en la misma esquina antes. */
+struct NativeGlassCard: ViewModifier {
+    func body(content: Content) -> some View {
+        #if swift(>=6.2)
+        if #available(iOS 26, *) {
+            content.glassEffect(.regular, in: RoundedRectangle(cornerRadius: 22, style: .continuous))
+        } else {
+            content.background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.ultraThinMaterial))
+        }
+        #else
+        content.background(RoundedRectangle(cornerRadius: 22, style: .continuous).fill(.ultraThinMaterial))
+        #endif
     }
 }

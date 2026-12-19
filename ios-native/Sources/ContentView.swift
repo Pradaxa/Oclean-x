@@ -15,12 +15,15 @@ struct ContentView: View {
         return 0
     }()
 
+    @State private var detail: BrushSession? = nil
+
     var body: some View {
+        ZStack(alignment: .bottom) {
         TabView(selection: $tab) {
             HoyView()
                 .tabItem { Label("Hoy", systemImage: "sparkles") }
                 .tag(0)
-            HistorialView()
+            HistorialView(detail: $detail)
                 .tabItem { Label("Historial", systemImage: "calendar") }
                 .tag(1)
             TendenciasView()
@@ -31,6 +34,21 @@ struct ContentView: View {
                 .tag(3)
         }
         .tint(Theme.accent)
+        // Detalle pegado a laterales y abajo (la hoja parcial nativa de
+        // iOS 26 flota inset y se deforma al tocarla): panel propio sobre
+        // la tab bar, mismo límite superior, tirador y arrastre para cerrar.
+        if let s = detail {
+            Color.black.opacity(0.35).ignoresSafeArea()
+                .onTapGesture { withAnimation(.spring(response: 0.42, dampingFraction: 0.9)) { detail = nil } }
+                .transition(.opacity)
+            SessionDetailSheet(session: s, onClose: {
+                withAnimation(.spring(response: 0.42, dampingFraction: 0.9)) { detail = nil }
+            })
+            .transition(.move(edge: .bottom))
+            .zIndex(1)
+        }
+        }
+        .animation(.spring(response: 0.42, dampingFraction: 0.9), value: detail?.ts)
     }
 }
 
