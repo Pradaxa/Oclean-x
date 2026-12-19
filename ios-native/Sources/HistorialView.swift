@@ -299,7 +299,7 @@ struct SessionDetailSheet: View {
         // la hoja flotante (su alto más el margen inferior que dejaba).
         .frame(maxWidth: .infinity)
         .frame(height: min(688, UIScreen.main.bounds.height * 0.88) + 14)
-        .clipShape(UnevenRoundedRectangle(topLeadingRadius: 38, topTrailingRadius: 38, style: .continuous))
+        .modifier(TopRoundedClip(radius: 38))
         .shadow(color: .black.opacity(0.4), radius: 24, x: 0, y: -6)
         .offset(y: dragOffset)
         // Deslizar abajo fuera del render cierra; sobre la mandíbula solo
@@ -332,6 +332,19 @@ struct SessionDetailSheet: View {
     }
 
     private func dotColor(_ c: ZoneClass) -> Color { zoneColor(c) }
+}
+
+/* Solo esquinas superiores redondeadas (UnevenRoundedRectangle es iOS 16+;
+   el target es 15, ahí se recorta con el rectángulo redondeado de siempre). */
+struct TopRoundedClip: ViewModifier {
+    let radius: CGFloat
+    func body(content: Content) -> some View {
+        if #available(iOS 16, *) {
+            content.clipShape(UnevenRoundedRectangle(topLeadingRadius: radius, topTrailingRadius: radius, style: .continuous))
+        } else {
+            content.clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+        }
+    }
 }
 
 /* X Liquid Glass nativa: estilo de botón cristal del sistema en iOS 26,
