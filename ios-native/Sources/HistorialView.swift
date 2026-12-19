@@ -214,65 +214,87 @@ struct SessionDetailSheet: View {
     let session: BrushSession
     @Environment(\.dismiss) var dismiss
 
-    /* Todo de un vistazo, sin scroll vertical (pedido de Adrian): así la
-       hoja se cierra deslizando hacia abajo desde cualquier zona menos la
-       mandíbula, cuyo gesto gira el render. La mandíbula absorbe el alto
-       sobrante; el resto es compacto y fijo. */
+    /* Disposición de siempre (captura de Adrian): título centrado, fecha,
+       anillo grande, duración/cobertura, render y zonas en 1 columna.
+       Solo reducida en proporción para que entre todo de un vistazo, sin
+       scroll vertical: así la hoja se cierra deslizando hacia abajo desde
+       cualquier zona menos la mandíbula, cuyo gesto gira el render. */
     var body: some View {
         ZStack {
             Theme.bgGradient.ignoresSafeArea()
-            VStack(spacing: 10) {
-                HStack(alignment: .top) {
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(schemeName(session.pnum)).font(.title3.bold())
+            GeometryReader { geo in
+                VStack(spacing: 10) {
+                    VStack(spacing: 5) {
+                        Text(schemeName(session.pnum))
+                            .font(.title2.bold())
+                            .multilineTextAlignment(.center)
+                            .lineLimit(1).minimumScaleFactor(0.8)
                         Text("\(fmtDay(session.ts)) · \(fmtTime(session.ts))")
                             .font(.subheadline).foregroundColor(.secondary)
+                        ScoreRing(score: session.score, size: 84)
+                            .padding(.vertical, 2)
                         Text("⏱ \(fmtDur(session.dur)) · Cobertura \(session.coverage.map { "\($0)%" } ?? "—")")
                             .font(.subheadline).foregroundColor(.secondary)
                     }
+                    .frame(maxWidth: .infinity)
+                    if let zc = zoneClasses(session) {
+                        GlassCard {
+                            DentureView(classes: zc, isolatesScroll: true)
+                                .frame(maxWidth: .infinity)
+                                .frame(height: renderHeight(geo.size.height))
+                        }
+                    } else {
+                        Text("Sin datos de zonas").foregroundColor(.secondary)
+                            .frame(maxWidth: .infinity)
+                            .frame(height: renderHeight(geo.size.height))
+                    }
+                    if let z = session.zones {
+                        let zc = zoneClasses(session) ?? Array(repeating: .none, count: 8)
+                        GlassCard {
+                            VStack(spacing: 3) {
+                                ForEach(0..<8, id: \.self) { i in
+                                    HStack(spacing: 8) {
+                                        Circle().fill(dotColor(zc[i]))
+                                            .frame(width: 8, height: 8)
+                                        Text(ZONES_FULL[i])
+                                            .font(.subheadline).foregroundColor(.secondary)
+                                            .lineLimit(1).minimumScaleFactor(0.8)
+                                        Spacer(minLength: 4)
+                                        Text("\(z[i])")
+                                            .font(.subheadline.weight(.semibold).monospacedDigit())
+                                    }
+                                    .padding(.vertical, 2)
+                                }
+                            }
+                        }
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(16)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            }
+            VStack {
+                HStack {
                     Spacer()
-                    ScoreRing(score: session.score, size: 64)
                     Button(action: { dismiss() }) {
                         Image(systemName: "xmark.circle.fill").font(.title2)
                             .foregroundColor(.secondary)
                             .symbolRenderingMode(.hierarchical)
                     }
                     .accessibilityIdentifier("detail-close")
+                    .accessibilityLabel("Cerrar detalle")
                 }
-                if let zc = zoneClasses(session) {
-                    GlassCard {
-                        DentureView(classes: zc, isolatesScroll: true)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    }
-                    .frame(maxHeight: .infinity)
-                    .layoutPriority(1)
-                } else {
-                    Text("Sin datos de zonas").foregroundColor(.secondary)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-                if let z = session.zones {
-                    let zc = zoneClasses(session) ?? Array(repeating: .none, count: 8)
-                    GlassCard {
-                        LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading),
-                                            GridItem(.flexible(), alignment: .leading)],
-                                  alignment: .leading, spacing: 6) {
-                            ForEach(0..<8, id: \.self) { i in
-                                HStack(spacing: 6) {
-                                    Circle().fill(dotColor(zc[i])).frame(width: 7, height: 7)
-                                    Text(ZONES_FULL[i]).font(.caption2).foregroundColor(.secondary)
-                                        .lineLimit(1).minimumScaleFactor(0.8)
-                                    Spacer(minLength: 4)
-                                    Text("\(z[i])").font(.caption2.monospacedDigit())
-                                }
-                            }
-                        }
-                    }
-                }
+                Spacer()
             }
             .padding(16)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .modifier(SheetDragClose())
+    }
+
+    /* Render reducido en proporción: ~34% del alto de la hoja, con suelo
+       y techo para que todo entre sin scroll en cualquier iPhone. */
+    private func renderHeight(_ sheetHeight: CGFloat) -> CGFloat {
+        min(300, max(200, sheetHeight * 0.34))
     }
 
     private func dotColor(_ c: ZoneClass) -> Color { zoneColor(c) }
