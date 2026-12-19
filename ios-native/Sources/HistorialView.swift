@@ -303,7 +303,9 @@ struct SessionDetailSheet: View {
         .ignoresSafeArea(.container, edges: .bottom)
         .modifier(TopRoundedClip(radius: 38))
         .shadow(color: .black.opacity(0.4), radius: 24, x: 0, y: -6)
-        .offset(y: dragOffset)
+        // El ZStack padre alinea abajo dentro del safe area: sin este
+        // desplazamiento el panel se queda a esa distancia del borde.
+        .offset(y: dragOffset + bottomInset)
         // Deslizar abajo fuera del render cierra; sobre la mandíbula solo
         // gira el render (renderLock) y el panel no se mueve.
         .simultaneousGesture(
@@ -335,7 +337,7 @@ struct SessionDetailSheet: View {
 
     private var bottomInset: CGFloat {
         UIApplication.shared.connectedScenes
-            .compactMap { ($0 as? UIWindowScene)?.keyWindow?.safeAreaInsets.bottom }
+            .compactMap { ($0 as? UIWindowScene)?.windows.first?.safeAreaInsets.bottom }
             .first ?? 0
     }
 
