@@ -220,6 +220,68 @@ struct SessionDetailSheet: View {
        scroll vertical: así la hoja se cierra deslizando hacia abajo desde
        cualquier zona menos la mandíbula, cuyo gesto gira el render. */
     var body: some View {
+        panel
+        // Tirador como el de la hoja nativa.
+        .overlay(alignment: .top) {
+            Capsule().fill(Color.white.opacity(0.35))
+                .frame(width: 36, height: 5)
+                .padding(.top, 8)
+                .allowsHitTesting(false)
+        }
+        .frame(maxWidth: .infinity)
+        .frame(height: min(688, UIScreen.main.bounds.height * 0.88) + 14 + bottomInset)
+        .ignoresSafeArea(.container, edges: .bottom)
+        .modifier(TopRoundedClip(radius: 38))
+        .shadow(color: .black.opacity(0.4), radius: 24, x: 0, y: -6)
+        .offset(y: dragOffset + bottomInset)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 12)
+                .onChanged { v in
+                    if renderLock.locked { dragFromRender = true }
+                    guard !dragFromRender else { return }
+                    let dy = v.translation.height
+                    dragOffset = dy > 0 ? dy : dy * 0.15
+                }
+                .onEnded { v in
+                    let fromRender = dragFromRender
+                    dragFromRender = false
+                    guard !fromRender else { dragOffset = 0; return }
+                    if v.translation.height > 110 || v.predictedEndTranslation.height > 220 {
+                        onClose()
+                    } else {
+                        withAnimation(.spring(response: 0.35, dampingFraction: 0.88)) { dragOffset = 0 }
+                    }
+                }
+        )
+    }
+
+    /* X nativa de verdad en iOS 26: botón de cierre del sistema en la
+       barra de navegación, como el de la cuenta de Apple. Sin imitación.
+       Antes de iOS 26, la X de siempre dentro del panel. */
+    @ViewBuilder private var panel: some View {
+        #if swift(>=6.2)
+        if #available(iOS 26, *) {
+            NavigationStack {
+                panelContent(showClose: false)
+                    .ignoresSafeArea(.container, edges: .top)
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button("Cerrar", role: .close) { onClose() }
+                                .accessibilityIdentifier("detail-close")
+                                .accessibilityLabel("Cerrar detalle")
+                        }
+                    }
+                    .toolbarBackground(.hidden, for: .navigationBar)
+            }
+        } else {
+            panelContent(showClose: true)
+        }
+        #else
+        panelContent(showClose: true)
+        #endif
+    }
+
+    private func panelContent(showClose: Bool) -> some View {
         ZStack {
             Theme.bgGradient.ignoresSafeArea()
             GeometryReader { geo in
@@ -272,6 +334,7 @@ struct SessionDetailSheet: View {
                 .padding(16)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             }
+            if showClose {
             VStack {
                 HStack {
                     Spacer()
@@ -287,46 +350,8 @@ struct SessionDetailSheet: View {
                 Spacer()
             }
             .padding(16)
+            }
         }
-        // Tirador como el de la hoja nativa.
-        .overlay(alignment: .top) {
-            Capsule().fill(Color.white.opacity(0.35))
-                .frame(width: 36, height: 5)
-                .padding(.top, 8)
-                .allowsHitTesting(false)
-        }
-        // Pegada a laterales y abajo del todo, mismo límite superior que
-        // la hoja flotante: alto anterior más el safe area inferior, y
-        // sin respetar ese safe area para llegar al borde de la pantalla.
-        .frame(maxWidth: .infinity)
-        .frame(height: min(688, UIScreen.main.bounds.height * 0.88) + 14 + bottomInset)
-        .ignoresSafeArea(.container, edges: .bottom)
-        .modifier(TopRoundedClip(radius: 38))
-        .shadow(color: .black.opacity(0.4), radius: 24, x: 0, y: -6)
-        // El ZStack padre alinea abajo dentro del safe area: sin este
-        // desplazamiento el panel se queda a esa distancia del borde.
-        .offset(y: dragOffset + bottomInset)
-        // Deslizar abajo fuera del render cierra; sobre la mandíbula solo
-        // gira el render (renderLock) y el panel no se mueve.
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 12)
-                .onChanged { v in
-                    if renderLock.locked { dragFromRender = true }
-                    guard !dragFromRender else { return }
-                    let dy = v.translation.height
-                    dragOffset = dy > 0 ? dy : dy * 0.15
-                }
-                .onEnded { v in
-                    let fromRender = dragFromRender
-                    dragFromRender = false
-                    guard !fromRender else { dragOffset = 0; return }
-                    if v.translation.height > 110 || v.predictedEndTranslation.height > 220 {
-                        onClose()
-                    } else {
-                        withAnimation(.spring(response: 0.35, dampingFraction: 0.88)) { dragOffset = 0 }
-                    }
-                }
-        )
     }
 
     /* Render reducido en proporción: ~32% del alto de la hoja, con suelo

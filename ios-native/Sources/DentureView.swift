@@ -193,8 +193,13 @@ private struct DentureWebView: UIViewRepresentable {
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
+    private static let sharedPool = WKProcessPool()
+
     func makeUIView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration()
+        // Proceso compartido: el render del detalle reutiliza el WebKit ya
+        // caliente de Hoy/Tendencias y arranca antes.
+        config.processPool = Self.sharedPool
         let root = Bundle.main.resourceURL!.appendingPathComponent("web")
         let handler = LocalSchemeHandler(root: root)
         handler.onZones = { [weak controller] s in
@@ -224,10 +229,14 @@ private struct DentureWebView: UIViewRepresentable {
         // ?diag=1 solo en simulador: la página escribe en una esquina lo que
         // montó, para verificarlo en las capturas. En el iPhone de Adrián no
         // aparece nada.
+        // Clases en la URL inicial: el primer montaje ya lleva los datos
+        // de este registro, sin fase sin datos y recoloreo encima.
+        let initial = (classes ?? Array(repeating: .none, count: 8)).map(\.rawValue).joined(separator: "-")
+        context.coordinator.lastArr = (classes ?? Array(repeating: .none, count: 8)).map { "\"\($0.rawValue)\"" }.joined(separator: ",")
         #if targetEnvironment(simulator)
-        wv.load(URLRequest(url: URL(string: "app://local/denture.html?diag=1&lock=\(scrollLock == nil ? 0 : 1)")!))
+        wv.load(URLRequest(url: URL(string: "app://local/denture.html?diag=1&lock=\(scrollLock == nil ? 0 : 1)&z=\(initial)")!))
         #else
-        wv.load(URLRequest(url: URL(string: "app://local/denture.html?lock=\(scrollLock == nil ? 0 : 1)")!))
+        wv.load(URLRequest(url: URL(string: "app://local/denture.html?lock=\(scrollLock == nil ? 0 : 1)&z=\(initial)")!))
         #endif
         context.coordinator.webView = wv
         controller.webView = wv
@@ -242,7 +251,7 @@ private struct DentureWebView: UIViewRepresentable {
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
         weak var webView: WKWebView?
         weak var controller: DentureController?
-        private var lastArr: String?
+        var lastArr: String?
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
             if message.name == "zones", let s = message.body as? String {
